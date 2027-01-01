@@ -1,0 +1,21 @@
+
+services:
+  - type: web
+    name: t-toons-mithi-tts
+    runtime: python
+    plan: free
+
+    buildCommand: >
+      pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.4" &&
+      pip install -r requirements.txt &&
+      python -m spacy download en_core_web_sm &&
+      hf download Oomni/mithi-v1-edge --local-dir mithi-v1-edge
+
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+
+      - key: TORCH_THREADS
+        value: "2"
