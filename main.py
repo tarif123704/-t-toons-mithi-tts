@@ -14,19 +14,24 @@ import torch
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
+from huggingface_hub import snapshot_download
 
 
-# ==========================================
-# T-TOONS MITHI TTS CONFIGURATION
-# ==========================================
+# =====================================
+# CONFIGURATION
+# =====================================
 
 APP_NAME = "T-Toons Mithi TTS"
-APP_VERSION = "1.1.0"
+APP_VERSION = "2.1.0"
 
 BASE_DIR = Path(__file__).resolve().parent
 MODEL_DIR = BASE_DIR / "mithi-v1-edge"
 
+# Correct Hugging Face repository name
+MODEL_REPO = "Oomni/mithi-v1-edge"
+
 DEVICE = "cpu"
+MAX_TEXT_LENGTH = 3000
 
 torch.set_num_threads(2)
 
@@ -35,18 +40,17 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("t-toons-tts")
 
 
-# ==========================================
+# =====================================
 # GLOBAL VARIABLES
-# ==========================================
+# =====================================
 
 tts_engine = None
-
 inference_lock = threading.Lock()
 
 
-# ==========================================
-# VOICE LIST
-# ==========================================
+# =====================================
+# VOICES
+# =====================================
 
 VOICES = {
     "satvik": "Satvik - Male",
@@ -54,7 +58,6 @@ VOICES = {
     "nakul": "Nakul - Male",
     "vasant": "Vasant - Male",
     "siddhant": "Siddhant - Male",
-
     "charvi": "Charvi - Female",
     "ahana": "Ahana - Female",
     "vaidehi": "Vaidehi - Female",
@@ -63,210 +66,204 @@ VOICES = {
 }
 
 
-# ==========================================
-# MODEL LOADING
-# ==========================================
+# =====================================
+# MODEL DOWNLOAD
+# =====================================
+
+def download_model():
+
+    MODEL_DIR.mkdir(parents=True, exist_ok=True)
+
+    run_file = MODEL_DIR / "run.py"
+
+    if run_file.exists():
+        logger.info("Model already downloaded.")
+        return
+
+    logger.info(f"Downloading {MODEL_REPO}")
+
+    try:
+        snapshot_download(
+            repo_id=MODEL_REPO,
+            repo_type="model",
+            local_dir=str(MODEL_DIR),
+            token=os.getenv("HF_TOKEN") or None
+        )
+
+    except Exception as error:
+        logger.exception("Hugging Face download failed")
+        raise RuntimeError(
+            f"Model download failed: {error}"
+        ) from error
+
+    if not run_file.exists():
+        raise RuntimeError(
+            f"Model run.py missing: {run_file}"
+        )
+
+    logger.info("Model download completed.")
+
+
+# =====================================
+# LOAD MODEL
+# =====================================
+
+def load_model():
+
+    global tts_engine
+
+    download_model()
+
+    if str(MODEL_DIR) not in sys.path:
+        sys.path.insert(0, str(MODEL_DIR))
+
+    try:
+        logger.info("Importing Mithi...")
+
+        from run import Mithi
+
+        logger.info("Loading Mithi on CPU...")
+
+        tts_engine = Mithi(device=DEVICE)
+
+        logger.info("Mithi loaded successfully!")
+
+    except Exception as error:
+        logger.exception("Model initialization failed")
+        raise RuntimeError(
+            f"Mithi initialization failed: {error}"
+        ) from error
+
+
+# =====================================
+# APPLICATION LIFESPAN
+# =====================================
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
 
     global tts_engine
 
-    logger.info("Starting T-Toons Mithi TTS...")
-
-    logger.info(f"Base directory: {BASE_DIR}")
+    logger.info("Starting T-Toons Mithi TTS")
+    logger.info(f"Model repository: {MODEL_REPO}")
     logger.info(f"Model directory: {MODEL_DIR}")
 
-    # Check model directory
-
-    if not MODEL_DIR.exists():
-
-        raise RuntimeError(
-            f"Model directory not found: {MODEL_DIR}"
-        )
-
-    # Check run.py
-
-    run_file = MODEL_DIR / "run.py"
-
-    if not run_file.exists():
-
-        files = [
-            str(file.relative_to(MODEL_DIR))
-            for file in MODEL_DIR.rglob("*")
-            if file.is_file()
-        ]
-
-        logger.error(f"Available model files: {files}")
-
-        raise RuntimeError(
-            f"Mithi run.py not found: {run_file}"
-        )
-
-    # Add model directory to Python path
-
-    sys.path.insert(0, str(MODEL_DIR))
-
-    try:
-
-        logger.info("Importing Mithi engine...")
-
-        from run import Mithi
-
-        logger.info("Loading Mithi model on CPU...")
-
-        tts_engine = Mithi(device=DEVICE)
-
-        logger.info("Mithi model loaded successfully!")
-
-    except Exception as error:
-
-        logger.exception("Model loading failed")
-
-        raise RuntimeError(
-            f"Mithi model loading failed: {error}"
-        )
+    load_model()
 
     yield
 
-    logger.info("Shutting down TTS engine...")
+    logger.info("Shutting down TTS server")
 
     tts_engine = None
 
 
-# ==========================================
-# FASTAPI APPLICATION
-# ==========================================
+# =====================================
+# FASTAPI
+# =====================================
 
 app = FastAPI(
     title=APP_NAME,
-    description="Bengali AI Text To Speech API for T-Toons",
+    description="Bengali AI Text To Speech API",
     version=APP_VERSION,
     lifespan=lifespan
 )
 
 
-# ==========================================
+# =====================================
 # CORS
-# ==========================================
+# =====================================
 
 app.add_middleware(
     CORSMiddleware,
-
     allow_origins=["*"],
-
     allow_credentials=False,
-
     allow_methods=["*"],
-
     allow_headers=["*"]
 )
 
 
-# ==========================================
+# =====================================
 # REQUEST MODEL
-# ==========================================
+# =====================================
 
 class TTSRequest(BaseModel):
 
     text: str = Field(
         min_length=1,
-        max_length=3000
+        max_length=MAX_TEXT_LENGTH
     )
 
-    voice: str = Field(
-        default="ahana"
-    )
+    voice: str = "ahana"
 
-    rate: str = Field(
-        default="+0%"
-    )
+    rate: str = "+0%"
 
-    pitch: str = Field(
-        default="+0Hz"
-    )
+    pitch: str = "+0Hz"
 
 
-# ==========================================
+# =====================================
 # HOME
-# ==========================================
+# =====================================
 
 @app.get("/")
 def home():
 
     return {
+        "success": True,
         "status": "online",
-
         "service": APP_NAME,
-
         "version": APP_VERSION,
-
+        "language": "Bengali",
         "device": DEVICE,
-
         "docs": "/docs",
-
         "health": "/health",
-
-        "voices": "/voices"
+        "voices": "/voices",
+        "tts_endpoint": "/tts"
     }
 
 
-# ==========================================
-# HEALTH CHECK
-# ==========================================
+# =====================================
+# HEALTH
+# =====================================
 
 @app.get("/health")
 def health():
 
     return {
         "status": "ok" if tts_engine else "loading",
-
         "model_loaded": tts_engine is not None,
-
         "device": DEVICE
     }
 
 
-# ==========================================
-# AVAILABLE VOICES
-# ==========================================
+# =====================================
+# VOICES
+# =====================================
 
 @app.get("/voices")
 def get_voices():
 
     return {
-
+        "success": True,
         "total": len(VOICES),
-
         "voices": [
-
             {
                 "id": key,
-
                 "name": value,
-
                 "language": "bn"
-
             }
-
             for key, value in VOICES.items()
-
         ]
-
     }
 
 
-# ==========================================
+# =====================================
 # TEXT TO SPEECH
-# ==========================================
+# =====================================
 
 @app.post("/tts")
 def generate_tts(data: TTSRequest):
 
-    global tts_engine
-
     if tts_engine is None:
-
         raise HTTPException(
             status_code=503,
             detail="TTS model is not loaded"
@@ -275,7 +272,6 @@ def generate_tts(data: TTSRequest):
     text = data.text.strip()
 
     if not text:
-
         raise HTTPException(
             status_code=400,
             detail="Text cannot be empty"
@@ -284,12 +280,10 @@ def generate_tts(data: TTSRequest):
     voice = data.voice.lower().strip()
 
     if voice not in VOICES:
-
         raise HTTPException(
             status_code=400,
             detail={
                 "error": "Invalid voice",
-
                 "available_voices": list(VOICES.keys())
             }
         )
@@ -299,20 +293,18 @@ def generate_tts(data: TTSRequest):
     try:
 
         logger.info(
-            f"Generating Bengali speech | Voice: {voice}"
+            f"Generating Bengali speech: {voice}"
         )
 
         with inference_lock:
 
-            # Generate speech
+            with torch.inference_mode():
 
-            audio = tts_engine.synthesize(
-                text,
-                lang="bn",
-                voice=voice
-            )
-
-            # Temporary WAV file
+                audio = tts_engine.synthesize(
+                    text,
+                    lang="bn",
+                    voice=voice
+                )
 
             with tempfile.NamedTemporaryFile(
                 suffix=".wav",
@@ -321,14 +313,10 @@ def generate_tts(data: TTSRequest):
 
                 temp_path = temp.name
 
-            # Save audio
-
             tts_engine.save(
                 audio,
                 temp_path
             )
-
-            # Read audio
 
             with open(temp_path, "rb") as file:
 
@@ -336,29 +324,18 @@ def generate_tts(data: TTSRequest):
                     file.read()
                 ).decode("ascii")
 
-        logger.info("Speech generated successfully")
-
         return {
-
             "success": True,
-
             "audio_url": (
-                "data:audio/wav;base64,"
-                + audio_data
+                "data:audio/wav;base64," + audio_data
             ),
-
             "format": "wav",
-
             "voice": voice,
-
             "language": "bn",
-
             "timings": []
-
         }
 
     except HTTPException:
-
         raise
 
     except Exception as error:
@@ -372,42 +349,25 @@ def generate_tts(data: TTSRequest):
 
     finally:
 
-        # Delete temporary audio file
-
         if temp_path and os.path.exists(temp_path):
-
             try:
-
                 os.remove(temp_path)
-
             except OSError:
-
-                logger.warning(
-                    "Temporary file cleanup failed"
-                )
+                logger.warning("Temporary file cleanup failed")
 
 
-# ==========================================
+# =====================================
 # SERVER INFORMATION
-# ==========================================
+# =====================================
 
 @app.get("/info")
 def server_info():
 
     return {
-
-        "name": APP_NAME,
-
+        "service": APP_NAME,
         "version": APP_VERSION,
-
-        "language": "Bengali",
-
+        "model": MODEL_REPO,
         "device": DEVICE,
-
-        "voices": list(VOICES.keys()),
-
-        "model_directory": str(MODEL_DIR),
-
-        "model_loaded": tts_engine is not None
-
+        "model_loaded": tts_engine is not None,
+        "voices": list(VOICES.keys())
     }
