@@ -1,4 +1,3 @@
-
 import os
 import sys
 import base64
@@ -27,7 +26,6 @@ APP_VERSION = "2.1.0"
 BASE_DIR = Path(__file__).resolve().parent
 MODEL_DIR = BASE_DIR / "mithi-v1-edge"
 
-# Correct Hugging Face repository name
 MODEL_REPO = "Oomni/mithi-v1-edge"
 
 DEVICE = "cpu"
@@ -71,9 +69,7 @@ VOICES = {
 # =====================================
 
 def download_model():
-
     MODEL_DIR.mkdir(parents=True, exist_ok=True)
-
     run_file = MODEL_DIR / "run.py"
 
     if run_file.exists():
@@ -89,17 +85,12 @@ def download_model():
             local_dir=str(MODEL_DIR),
             token=os.getenv("HF_TOKEN") or None
         )
-
     except Exception as error:
         logger.exception("Hugging Face download failed")
-        raise RuntimeError(
-            f"Model download failed: {error}"
-        ) from error
+        raise RuntimeError(f"Model download failed: {error}") from error
 
     if not run_file.exists():
-        raise RuntimeError(
-            f"Model run.py missing: {run_file}"
-        )
+        raise RuntimeError(f"Model run.py missing: {run_file}")
 
     logger.info("Model download completed.")
 
@@ -109,7 +100,6 @@ def download_model():
 # =====================================
 
 def load_model():
-
     global tts_engine
 
     download_model()
@@ -119,20 +109,15 @@ def load_model():
 
     try:
         logger.info("Importing Mithi...")
-
         from run import Mithi
 
         logger.info("Loading Mithi on CPU...")
-
         tts_engine = Mithi(device=DEVICE)
 
         logger.info("Mithi loaded successfully!")
-
     except Exception as error:
         logger.exception("Model initialization failed")
-        raise RuntimeError(
-            f"Mithi initialization failed: {error}"
-        ) from error
+        raise RuntimeError(f"Mithi initialization failed: {error}") from error
 
 
 # =====================================
@@ -141,7 +126,6 @@ def load_model():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-
     global tts_engine
 
     logger.info("Starting T-Toons Mithi TTS")
@@ -153,7 +137,6 @@ async def lifespan(app: FastAPI):
     yield
 
     logger.info("Shutting down TTS server")
-
     tts_engine = None
 
 
@@ -187,16 +170,9 @@ app.add_middleware(
 # =====================================
 
 class TTSRequest(BaseModel):
-
-    text: str = Field(
-        min_length=1,
-        max_length=MAX_TEXT_LENGTH
-    )
-
+    text: str = Field(min_length=1, max_length=MAX_TEXT_LENGTH)
     voice: str = "ahana"
-
     rate: str = "+0%"
-
     pitch: str = "+0Hz"
 
 
@@ -206,7 +182,6 @@ class TTSRequest(BaseModel):
 
 @app.get("/")
 def home():
-
     return {
         "success": True,
         "status": "online",
@@ -227,7 +202,6 @@ def home():
 
 @app.get("/health")
 def health():
-
     return {
         "status": "ok" if tts_engine else "loading",
         "model_loaded": tts_engine is not None,
@@ -241,7 +215,6 @@ def health():
 
 @app.get("/voices")
 def get_voices():
-
     return {
         "success": True,
         "total": len(VOICES),
@@ -262,7 +235,6 @@ def get_voices():
 
 @app.post("/tts")
 def generate_tts(data: TTSRequest):
-
     if tts_engine is None:
         raise HTTPException(
             status_code=503,
@@ -291,15 +263,10 @@ def generate_tts(data: TTSRequest):
     temp_path = None
 
     try:
-
-        logger.info(
-            f"Generating Bengali speech: {voice}"
-        )
+        logger.info(f"Generating Bengali speech: {voice}")
 
         with inference_lock:
-
             with torch.inference_mode():
-
                 audio = tts_engine.synthesize(
                     text,
                     lang="bn",
@@ -310,25 +277,16 @@ def generate_tts(data: TTSRequest):
                 suffix=".wav",
                 delete=False
             ) as temp:
-
                 temp_path = temp.name
 
-            tts_engine.save(
-                audio,
-                temp_path
-            )
+            tts_engine.save(audio, temp_path)
 
             with open(temp_path, "rb") as file:
-
-                audio_data = base64.b64encode(
-                    file.read()
-                ).decode("ascii")
+                audio_data = base64.b64encode(file.read()).decode("ascii")
 
         return {
             "success": True,
-            "audio_url": (
-                "data:audio/wav;base64," + audio_data
-            ),
+            "audio_url": "data:audio/wav;base64," + audio_data,
             "format": "wav",
             "voice": voice,
             "language": "bn",
@@ -339,16 +297,10 @@ def generate_tts(data: TTSRequest):
         raise
 
     except Exception as error:
-
         logger.exception("TTS generation failed")
-
-        raise HTTPException(
-            status_code=500,
-            detail=str(error)
-        )
+        raise HTTPException(status_code=500, detail=str(error))
 
     finally:
-
         if temp_path and os.path.exists(temp_path):
             try:
                 os.remove(temp_path)
@@ -362,7 +314,6 @@ def generate_tts(data: TTSRequest):
 
 @app.get("/info")
 def server_info():
-
     return {
         "service": APP_NAME,
         "version": APP_VERSION,
